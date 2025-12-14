@@ -229,7 +229,10 @@
     }
   }
 
-  const client = mqtt.connect("ws://192.168.1.17:9001");
+  const client = mqtt.connect("wss://xxxxx.s2.eu.hivemq.cloud:8884", {
+  username: "mleko123",
+  password: "mleko123"
+});
 
   client.on("connect", () => {
     statusEl.innerText = "Połączono z MQTT ✔";
