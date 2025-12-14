@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <title>Szklarnia ON-LINE</title>
+
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+
+  <style>
+    body{
+      background-color:#8ae47f;
+      font-family: Verdana, Geneva, Tahoma, sans-serif;
+      color:#271818;
+      margin:0;
+      padding:0;
+      min-height:100vh;
+    }
+
+    h1{
+      color:#0b550e;
+      text-align:center;
+      margin:20px 0 10px 0;
+    }
+
+    .container{
+      padding: 20px 30px;
+    }
+
+    .left-panel{
+      width: 440px;
+      text-align:left;
+    }
+
+    .section{
+      margin: 22px 0;
+    }
+
+    .status{
+      font-weight:bold;
+      font-size:20px;
+      margin-top:6px;
+    }
+
+    button{
+      background-color:#8d8f8d;
+      color:#e7dfdf;
+      padding:12px 25px;
+      border:none;
+      cursor:pointer;
+      font-size:16px;
+      margin:6px 6px 0 0;
+      border-radius:6px;
+      min-width:90px;
+    }
+
+    button:hover{
+      background-color:#45a049;
+    }
+
+    /* ===== WSPÓLNY UKŁAD TEMP + WILG ===== */
+    .temp-wrap{
+      display:flex;
+      align-items:flex-end;
+      gap:18px; /* TO daje identyczne odsunięcie */
+      margin-top:10px;
+    }
+
+    .thermometer{
+      width: 46px;
+      height: 180px;
+      border: 3px solid rgba(0,0,0,0.25);
+      border-radius: 26px;
+      background: rgba(255,255,255,0.35);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .thermo-fill{
+      position:absolute;
+      bottom:0;
+      left:0;
+      width:100%;
+      height: 0%;
+      transition: height 400ms ease;
+    }
+
+    /* kolory */
+    .temp-fill{
+      background: rgba(255, 60, 60, 0.65);
+    }
+
+    .hum-fill{
+      background: rgba(60, 120, 255, 0.65);
+    }
+
+    .temp-readout{
+      font-size: 34px;
+      font-weight: bold;
+      line-height: 1;
+    }
+
+    .temp-sub{
+      font-size: 12px;
+      color: rgba(0,0,0,0.6);
+      margin-top: 6px;
+    }
+
+    /* ===== LED ===== */
+    .led-row{
+      display:flex;
+      align-items:center;
+      gap:10px;
+      margin-top:10px;
+    }
+
+    .led-indicator{
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #666;
+      border: 2px solid rgba(0,0,0,0.25);
+    }
+
+    .led-indicator.on{
+      background: #2ee66b;
+      box-shadow: 0 0 14px rgba(46, 230, 107, 0.8);
+    }
+
+    .led-text{
+      font-weight:bold;
+    }
+  </style>
+</head>
+
+<body>
+
+<h1>PROJEKT: Szklarnia ON-LINE</h1>
+
+<div class="container">
+  <div class="left-panel">
+
+    <!-- STATUS MQTT -->
+    <div class="section">
+      <p>Status połączenia z brokerem:</p>
+      <p class="status" id="status">Łączenie...</p>
+    </div>
+
+    <!-- LED -->
+    <div class="section">
+      <p><strong>Sterowanie diodą na ESP32</strong></p>
+
+      <div class="led-row">
+        <div id="ledDot" class="led-indicator"></div>
+        <div class="led-text">Stan diody: <span id="ledStateTxt">--</span></div>
+      </div>
+
+      <button onclick="turnOn()">ON</button>
+      <button onclick="turnOff()">OFF</button>
+    </div>
+
+    <!-- TEMPERATURA -->
+    <div class="section">
+      <p><strong>Temperatura w szklarni</strong></p>
+
+      <div class="temp-wrap">
+        <div class="thermometer">
+          <div id="thermoFill" class="thermo-fill temp-fill"></div>
+        </div>
+
+        <div>
+          <div class="temp-readout">
+            <span id="tempVal">--</span> °C
+          </div>
+          <div class="temp-sub">Skala: 0–50°C</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- WILGOTNOŚĆ -->
+    <div class="section">
+      <p><strong>Wilgotność w szklarni</strong></p>
+
+      <div class="temp-wrap">
+        <div class="thermometer">
+          <div id="hygroFill" class="thermo-fill hum-fill"></div>
+        </div>
+
+        <div>
+          <div class="temp-readout">
+            <span id="humVal">--</span> %
+          </div>
+          <div class="temp-sub">Skala: 0–100%</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+  const statusEl = document.getElementById("status");
+  const tempVal = document.getElementById("tempVal");
+  const humVal = document.getElementById("humVal");
+  const thermoFill = document.getElementById("thermoFill");
+  const hygroFill = document.getElementById("hygroFill");
+  const ledDot = document.getElementById("ledDot");
+  const ledStateTxt = document.getElementById("ledStateTxt");
+
+  const T_MIN = 0;
+  const T_MAX = 50;
+
+  function setThermometer(t){
+    const clamped = Math.max(T_MIN, Math.min(T_MAX, t));
+    thermoFill.style.height = ((clamped - T_MIN)/(T_MAX - T_MIN)*100) + "%";
+  }
+
+  function setHumidity(h){
+    const clamped = Math.max(0, Math.min(100, h));
+    hygroFill.style.height = clamped + "%";
+  }
+
+  function setLedFromEsp(state){
+    if(state === "ON"){
+      ledDot.classList.add("on");
+      ledStateTxt.textContent = "ON";
+    } else {
+      ledDot.classList.remove("on");
+      ledStateTxt.textContent = "OFF";
+    }
+  }
+
+  const client = mqtt.connect("ws://192.168.1.17:9001");
+
+  client.on("connect", () => {
+    statusEl.innerText = "Połączono z MQTT ✔";
+    client.subscribe("szklarnia/temperature");
+    client.subscribe("szklarnia/humidity");
+    client.subscribe("szklarnia/ledState");
+  });
+
+  client.on("message", (topic, message) => {
+    const payload = message.toString();
+
+    if(topic === "szklarnia/temperature"){
+      const t = parseFloat(payload);
+      if(!isNaN(t)){
+        tempVal.innerText = t.toFixed(2);
+        setThermometer(t);
+      }
+    }
+
+    if(topic === "szklarnia/humidity"){
+      const h = parseFloat(payload);
+      if(!isNaN(h)){
+        humVal.innerText = h.toFixed(1);
+        setHumidity(h);
+      }
+    }
+
+    if(topic === "szklarnia/ledState"){
+      setLedFromEsp(payload);
+    }
+  });
+
+  function turnOn(){
+    client.publish("szklarnia/led", "ON");
+  }
+
+  function turnOff(){
+    client.publish("szklarnia/led", "OFF");
+  }
+</script>
+
+</body>
+</html>
